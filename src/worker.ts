@@ -68,7 +68,7 @@ export default {
 		// Debug logging
 		console.log(`Email parsed: subject="${msg.subject}", attachments count=${msg.attachments.length}`);
 		msg.attachments.forEach((att, idx) => {
-			console.log(`Attachment ${idx}: filename="${att.filename}", mimeType="${att.mimeType}", disposition="${att.disposition}", size=${att.content?.byteLength || 0}`);
+			console.log(`Attachment ${idx}: filename="${att.filename}", mimeType="${att.mimeType}", disposition="${att.disposition}", size=${att.content ? (typeof att.content === 'string' ? att.content.length : att.content.byteLength) : 0}`);
 		});
 
 		// Fetch tag map from Paperless API
