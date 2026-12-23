@@ -8,6 +8,7 @@ const env = {
 	CF_ACCESS_CLIENT_SECRET: 'secret',
 	PAPERLESS_API_BASE: 'https://paperless.test/api',
 	PAPERLESS_TOKEN: 'token',
+	PAPERLESS_FORCED_TAG: '',
 	POSTMASTER_EMAIL: 'postmaster@example.com',
 	IGNORED_MIME_TYPES: 'application/pgp-keys,application/pgp-signature',
 } satisfies Env;

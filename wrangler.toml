@@ -11,6 +11,8 @@ head_sampling_rate = 1
 [vars]
 ALLOWED_SENDER_DOMAIN = "cmdcentral.xyz"
 IGNORED_MIME_TYPES = "application/pgp-keys,application/pgp-signature"
+# "From Email"
+PAPERLESS_FORCED_TAG = "11"
 POSTMASTER_EMAIL = "braxton@cmdcentral.xyz"
 
 [secrets]
