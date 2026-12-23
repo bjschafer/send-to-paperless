@@ -2,14 +2,15 @@
 	"compilerOptions": {
 		"target": "esnext",
 		"module": "nodenext",
-		"esModuleInterop": true,
-		"forceConsistentCasingInFileNames": true,
+		"moduleResolution": "nodenext",
 		"lib": ["esnext"],
-      "moduleResolution": "nodenext",
+		"types": ["node"],
 		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
 		"skipLibCheck": true,
-		"types": [
-			"@cloudflare/workers-types"
-		]
-	}
+		"esModuleInterop": true,
+		"forceConsistentCasingInFileNames": true
+	},
+	"include": ["src", "test", "worker-configuration.d.ts"]
 }

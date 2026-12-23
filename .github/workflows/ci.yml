@@ -24,12 +24,14 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
 
       - run: npm ci
 
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
+
+      - run: npm test
 
       - name: Bundle the Worker
         run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/dist"
