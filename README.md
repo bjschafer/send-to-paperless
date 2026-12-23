@@ -14,6 +14,7 @@ belong under `[vars]` in `wrangler.toml`: each deploy deletes any that are only 
 | Secret    | CF_ACCESS_CLIENT_SECRET | Service token for Cloudflare Access application                         |
 | Secret    | PAPERLESS_API_BASE      | Full path to Paperless API, e.g. `https://paperless.example.com/api`    |
 | Secret    | PAPERLESS_TOKEN         | API token for Paperless                                                 |
+| Plaintext | ALLOWED_SENDER_DOMAIN   | Only accept mail whose `From` address is on this domain. The domain needs a DMARC policy of `reject`, or the address can be faked |
 | Plaintext | POSTMASTER_EMAIL        | Email address validated in Cloudflare to send unprocessable messages to |
 | Plaintext | PAPERLESS_DEFAULT_TAG   | (Optional) Tag ID to apply when no hashtag matches a tag                |
 | Plaintext | PAPERLESS_FORCED_TAG    | (Optional) Tag ID to always apply to all uploaded documents             |
@@ -24,6 +25,7 @@ belong under `[vars]` in `wrangler.toml`: each deploy deletes any that are only 
 ### Subject-based Tagging
 
 You can control document tags using hashtags in the email subject line. Tag names are automatically resolved to their IDs via the Paperless API. A hashtag that doesn't match an existing tag stays in the title.
+Write spaces and punctuation as hyphens: `#audi-a4` matches "Audi A4".
 
 **Examples:**
 

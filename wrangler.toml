@@ -9,6 +9,7 @@ head_sampling_rate = 1
 
 # Deploys delete any plaintext var that isn't listed here, including ones set in the dashboard.
 [vars]
+ALLOWED_SENDER_DOMAIN = "cmdcentral.xyz"
 IGNORED_MIME_TYPES = "application/pgp-keys,application/pgp-signature"
 POSTMASTER_EMAIL = "braxton@cmdcentral.xyz"
 

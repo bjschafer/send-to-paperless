@@ -25,6 +25,14 @@ function paperlessFetch(env: Env, path: string, init?: RequestInit): Promise<Res
 	});
 }
 
+/** "Audi A4" -> "audi-a4", so tags with spaces or punctuation can be written as hashtags. */
+function toSlug(name: string): string {
+	return name
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}_]+/gu, '-')
+		.replace(/^-|-$/g, '');
+}
+
 async function fetchTags(env: Env): Promise<Map<string, number>> {
 	const response = await paperlessFetch(env, '/tags/?page_size=1000');
 
@@ -34,15 +42,15 @@ async function fetchTags(env: Env): Promise<Map<string, number>> {
 	}
 
 	const { results } = (await response.json()) as { results: PaperlessTag[] };
-	return new Map(results.map((tag) => [tag.name.toLowerCase(), tag.id]));
+	return new Map(results.map((tag) => [toSlug(tag.name), tag.id]));
 }
 
 /** Only hashtags naming a real tag are removed: "Invoice #12345" keeps its number. */
 function resolveHashtags(subject: string, tags: Map<string, number>): { title: string; tagIds: number[] } {
 	const tagIds: number[] = [];
 	const title = subject
-		.replace(/#(\w+)/g, (hashtag, name: string) => {
-			const tagId = tags.get(name.toLowerCase());
+		.replace(/#([\p{L}\p{N}_-]+)/gu, (hashtag, name: string) => {
+			const tagId = tags.get(toSlug(name));
 			if (tagId === undefined) {
 				console.warn(`Tag "${name}" not found in Paperless`);
 				return hashtag;
@@ -75,6 +83,16 @@ function postDocument(env: Env, attachment: Attachment, title: string, tagIds: I
 export default {
 	async email(message, env): Promise<void> {
 		const msg = await PostalMime.parse(message.raw);
+
+		// Checks the From header, not message.from: Cloudflare enforces the domain's DMARC policy on the
+		// header, but anyone can put any address in the envelope.
+		const sender = msg.from?.address?.toLowerCase();
+		if (!sender?.endsWith(`@${env.ALLOWED_SENDER_DOMAIN}`)) {
+			console.warn(`Rejected email from ${sender}`);
+			message.setReject('Sender not allowed');
+			return;
+		}
+
 		const ignoredMimeTypes = env.IGNORED_MIME_TYPES.split(',').map((t) => t.trim());
 
 		console.log(`Email parsed: subject="${msg.subject}", attachments count=${msg.attachments.length}`);
