@@ -1,11 +1,16 @@
 name = "send-to-paperless"
 main = "src/worker.ts"
-compatibility_date = "2024-10-26"
+compatibility_date = "2026-12-16"
 workers_dev = false
 
 [observability]
 enabled = true
 head_sampling_rate = 1
 
+# Deploys delete any plaintext var that isn't listed here, including ones set in the dashboard.
 [vars]
 IGNORED_MIME_TYPES = "application/pgp-keys,application/pgp-signature"
+POSTMASTER_EMAIL = "braxton@cmdcentral.xyz"
+
+[secrets]
+required = ["CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "PAPERLESS_API_BASE", "PAPERLESS_TOKEN"]
