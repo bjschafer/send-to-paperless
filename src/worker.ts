@@ -1,163 +1,118 @@
-// @ts-ignore
-import PostalMime, { Attachment } from 'postal-mime';
-
-let HEADERS = {};
-
-interface PaperlessDocument {
-	title: string;
-	created?: Date;
-	correspondent?: string;
-	document_type?: string;
-	storage_path?: string;
-	tags?: string; // can be specified multiple times, this isn't currently handled
-	archive_serial_number?: number;
-	custom_fields?: { [key: string]: string };
-}
+import PostalMime, { type Attachment } from 'postal-mime';
 
 interface PaperlessTag {
 	id: number;
 	name: string;
 }
 
-async function fetchTags(env: Env): Promise<Map<string, number>> {
-	const response = await fetch(`${env.PAPERLESS_API_BASE}/tags/`, {
-		headers: HEADERS,
-		method: 'GET',
+// Some mail clients mark real documents as inline, so these are uploaded either way.
+const DOCUMENT_MIME_TYPES = [
+	'application/pdf',
+	'application/msword',
+	'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+];
+
+function paperlessFetch(env: Env, path: string, init?: RequestInit): Promise<Response> {
+	return fetch(`${env.PAPERLESS_API_BASE}${path}`, {
+		...init,
+		headers: {
+			'CF-Access-Client-Id': env.CF_ACCESS_CLIENT_ID,
+			'CF-Access-Client-Secret': env.CF_ACCESS_CLIENT_SECRET,
+			Authorization: `Token ${env.PAPERLESS_TOKEN}`,
+		},
+		// Access redirects a rejected service token to a login page that returns 200.
+		redirect: 'manual',
 	});
+}
+
+async function fetchTags(env: Env): Promise<Map<string, number>> {
+	const response = await paperlessFetch(env, '/tags/?page_size=1000');
 
 	if (!response.ok) {
 		console.warn(`Failed to fetch tags: ${response.status}`);
 		return new Map();
 	}
 
-	const data = await response.json() as { results: PaperlessTag[] };
-	const tagMap = new Map<string, number>();
-
-	for (const tag of data.results) {
-		tagMap.set(tag.name.toLowerCase(), tag.id);
-	}
-
-	return tagMap;
+	const { results } = (await response.json()) as { results: PaperlessTag[] };
+	return new Map(results.map((tag) => [tag.name.toLowerCase(), tag.id]));
 }
 
-function parseHashtags(subject: string): { tags: string[]; cleanedSubject: string } {
-	const hashtagRegex = /#(\w+)/g;
-	const tags: string[] = [];
-	let match;
+/** Only hashtags naming a real tag are removed: "Invoice #12345" keeps its number. */
+function resolveHashtags(subject: string, tags: Map<string, number>): { title: string; tagIds: number[] } {
+	const tagIds: number[] = [];
+	const title = subject
+		.replace(/#(\w+)/g, (hashtag, name: string) => {
+			const tagId = tags.get(name.toLowerCase());
+			if (tagId === undefined) {
+				console.warn(`Tag "${name}" not found in Paperless`);
+				return hashtag;
+			}
+			tagIds.push(tagId);
+			return '';
+		})
+		.trim();
 
-	while ((match = hashtagRegex.exec(subject)) !== null) {
-		tags.push(match[1].toLowerCase());
+	return { title, tagIds };
+}
+
+function parseTagId(value: string | undefined): number[] {
+	const tagId = parseInt(value ?? '');
+	return isNaN(tagId) ? [] : [tagId];
+}
+
+function postDocument(env: Env, attachment: Attachment, title: string, tagIds: Iterable<number>): Promise<Response> {
+	const filename = attachment.filename || 'UNKNOWN';
+	const formData = new FormData();
+	formData.append('document', new Blob([attachment.content]), filename);
+	formData.append('title', title || filename);
+	for (const tagId of tagIds) {
+		formData.append('tags', String(tagId));
 	}
 
-	const cleanedSubject = subject.replace(hashtagRegex, '').trim();
-
-	return { tags, cleanedSubject };
+	return paperlessFetch(env, '/documents/post_document/', { method: 'POST', body: formData });
 }
 
 export default {
-	async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
-		HEADERS = {
-			'CF-Access-Client-Id': env.CF_ACCESS_CLIENT_ID,
-			'CF-Access-Client-Secret': env.CF_ACCESS_CLIENT_SECRET,
-			Authorization: `Token ${env.PAPERLESS_TOKEN}`,
-		};
-
+	async email(message, env): Promise<void> {
 		const msg = await PostalMime.parse(message.raw);
-		const ignoredMimeTypes = env.IGNORED_MIME_TYPES ? env.IGNORED_MIME_TYPES.split(',').map((t) => t.trim()) : [];
+		const ignoredMimeTypes = env.IGNORED_MIME_TYPES.split(',').map((t) => t.trim());
 
-		// Debug logging
 		console.log(`Email parsed: subject="${msg.subject}", attachments count=${msg.attachments.length}`);
-		msg.attachments.forEach((att, idx) => {
-			console.log(`Attachment ${idx}: filename="${att.filename}", mimeType="${att.mimeType}", disposition="${att.disposition}", size=${att.content ? (typeof att.content === 'string' ? att.content.length : att.content.byteLength) : 0}`);
-		});
 
-		// Fetch tag map from Paperless API
-		const tagMap = await fetchTags(env);
+		const subject = msg.subject ?? '';
+		const tags = subject.includes('#') ? await fetchTags(env) : new Map<string, number>();
+		const { title, tagIds: hashtagIds } = resolveHashtags(subject, tags);
+		const tagIds = new Set([
+			...parseTagId(env.PAPERLESS_FORCED_TAG),
+			...(hashtagIds.length > 0 ? hashtagIds : parseTagId(env.PAPERLESS_DEFAULT_TAG)),
+		]);
 
+		let failed = false;
 		for (const attachment of msg.attachments) {
-			// Skip ignored MIME types first
-			if (ignoredMimeTypes.includes(attachment.mimeType)) {
-				console.log(`Skipping attachment ${attachment.filename} with ignored MIME type ${attachment.mimeType}`);
+			const { filename, mimeType } = attachment;
+
+			if (ignoredMimeTypes.includes(mimeType)) {
+				console.log(`Skipping attachment ${filename} with ignored MIME type ${mimeType}`);
 				continue;
 			}
 
-			// Skip inline attachments, but allow PDFs and other document types even if inline
-			const documentMimeTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-			if (attachment.disposition == 'inline' && !documentMimeTypes.includes(attachment.mimeType)) {
-				console.log(`Skipping inline attachment ${attachment.filename} with MIME type ${attachment.mimeType}`);
+			if (attachment.disposition === 'inline' && !DOCUMENT_MIME_TYPES.includes(mimeType)) {
+				console.log(`Skipping inline attachment ${filename} with MIME type ${mimeType}`);
 				continue;
 			}
 
-			const filename = attachment.filename;
-			console.log(`Processing attachment with name ${filename} and mime type ${attachment.mimeType}`);
-
-			const resp = await this.post_document(env, attachment, msg.subject, tagMap);
+			const resp = await postDocument(env, attachment, title, tagIds);
 			const body = await resp.text();
 			if (resp.ok) {
-				console.log(`Successfully submitted ${filename} to paperless`);
-				console.log(`Response: ${body}`);
+				console.log(`Successfully submitted ${filename} (${mimeType}) to paperless: ${body}`);
 			} else {
-				console.warn(`Failed to submit: ${filename}`);
-				console.warn(`Status: ${resp.status}`);
-				console.warn(`Response: ${body}`);
-				await message.forward(env.POSTMASTER_EMAIL);
+				console.warn(`Failed to submit ${filename} (${mimeType}): ${resp.status} ${body}`);
+				failed = true;
 			}
+		}
+
+		if (failed) {
+			await message.forward(env.POSTMASTER_EMAIL);
 		}
 	},
-
-	async post_document(env: Env, attachment: Attachment, subject: string | undefined, tagMap: Map<string, number>): Promise<Response> {
-		// Parse hashtags from subject
-		const { tags: hashtagNames, cleanedSubject } = subject ? parseHashtags(subject) : { tags: [], cleanedSubject: '' };
-
-		// Determine title: cleaned subject or filename
-		const title = cleanedSubject || attachment.filename || 'UNKNOWN';
-
-		// Build tag ID list
-		const tagIds: number[] = [];
-
-		// Always add forced tag if set
-		if (env.PAPERLESS_FORCED_TAG) {
-			const forcedTagId = parseInt(env.PAPERLESS_FORCED_TAG);
-			if (!isNaN(forcedTagId)) {
-				tagIds.push(forcedTagId);
-			}
-		}
-
-		// Add hashtag tags if found, otherwise use default tag
-		if (hashtagNames.length > 0) {
-			for (const tagName of hashtagNames) {
-				const tagId = tagMap.get(tagName);
-				if (tagId) {
-					tagIds.push(tagId);
-				} else {
-					console.warn(`Tag "${tagName}" not found in Paperless`);
-				}
-			}
-		} else if (env.PAPERLESS_DEFAULT_TAG) {
-			const defaultTagId = parseInt(env.PAPERLESS_DEFAULT_TAG);
-			if (!isNaN(defaultTagId)) {
-				tagIds.push(defaultTagId);
-			}
-		}
-
-		const doc: PaperlessDocument = {
-			title,
-			tags: tagIds.length > 0 ? tagIds.join(',') : undefined,
-		};
-
-		const formData = new FormData();
-		formData.append('document', new Blob([attachment.content]));
-		formData.append('title', doc.title);
-		if (doc.tags) {
-			formData.append('tags', doc.tags);
-		}
-
-		console.log(`Uploading document: title="${title}", tags="${doc.tags}"`);
-
-		return await fetch(`${env.PAPERLESS_API_BASE}/documents/post_document/`, {
-			headers: HEADERS,
-			method: 'POST',
-			body: formData,
-		});
-	},
-};
+} satisfies ExportedHandler<Env>;
